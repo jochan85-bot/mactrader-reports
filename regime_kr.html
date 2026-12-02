@@ -117,6 +117,7 @@ tr:last-child td{border-bottom:0}
 /* [REGIME-PAGES-RETRO-BRIEF-ARCHIVE-20261121 · §2] AI 경보 브리핑 구획 */
 .brief-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:12px;color:#8b949e;margin-bottom:6px}
 .brief-head .bj{font-weight:700;font-size:13px}
+.brief-title{font-size:14px;font-weight:700;line-height:1.5;color:#e6edf3;margin-bottom:4px;word-break:keep-all;overflow-wrap:anywhere}
 .brief-sec{font-size:12px;font-weight:700;color:#c9d1d9;margin:14px 0 4px}
 .brief-ln{font-size:13px;line-height:1.65;color:#c9d1d9;margin:2px 0;word-break:keep-all;overflow-wrap:anywhere}
 .brief-ln.sub{color:#8b949e;font-size:12px;margin-top:8px}
@@ -644,11 +645,27 @@ function briefSec(k, lines){
   });
   return t;
 }
+/* [BRIEF-EXPORT-FULLFIX-20261202] 항목 제목 = 텔레그램 브리핑 제목 규칙(<국기><🏁|🔔> <미장|국장> <마감|장전> 브리핑 YYYY-MM-DD (요일)).
+   본 브리핑 = 마감, 날짜 = 기준 세션일 / 개장 전 갱신 = 장전, 날짜 = 미장은 작성 시점의 미 동부 날짜·국장은 작성일(KST). 날짜를 못 만들면 null(종전 「본 브리핑·개장 전 갱신」 꼬리표로 대체). 저장 파일은 바꾸지 않는다(구 항목도 같은 규칙으로 표시). */
+function briefTitle(R, E){
+  var us=(D.market==='US'), upd=(E.kind==='update'), ds=null, m;
+  if(upd){
+    m=/^(\d{4}-\d{2}-\d{2})T/.exec(E.written_at||'');
+    if(m){
+      if(us){
+        try{ var dt=new Date(E.written_at); ds=isNaN(dt.getTime())?null:new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(dt); }catch(e){ ds=null; }
+      } else ds=m[1];
+    }
+  } else ds=R&&R.session||null;
+  m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(ds||''); if(!m) return null;
+  var wd='일월화수목금토'[new Date(Date.UTC(+m[1],+m[2]-1,+m[3])).getUTCDay()];
+  return (us?'🇺🇸':'🇰🇷')+(upd?'🔔':'🏁')+' '+(us?'미장':'국장')+' '+(upd?'장전':'마감')+' 브리핑 '+ds+' ('+wd+')';
+}
 /* 같은 기준 세션에 개장 전 갱신(위)과 본 브리핑(아래)을 둘 다 보관 — 구 형식(entries 없음)도 읽는다 */
 function briefEntry(R, E, i){
   var S=E.sections||{}, j=S.judge, lab=E.label||(j&&j.label)||'', emo=E.emoji||(j&&j.emoji)||'', col=lab?(BRIEF_COLOR[emo]||'#8b949e'):'#8b949e';
-  var kt=E.kind==='update'?'개장 전 갱신':'본 브리핑';
-  var h='<div class="brief-entry"'+(i?' style="margin-top:16px;padding-top:12px;border-top:1px solid #21262d"':'')+'><div class="brief-head"><span class="brief-tag" style="margin-left:0">'+kt+'</span><span>작성 '+esc(briefTime(E.written_at))+'</span>'
+  var kt=E.kind==='update'?'개장 전 갱신':'본 브리핑', ttl=briefTitle(R,E);
+  var h='<div class="brief-entry"'+(i?' style="margin-top:16px;padding-top:12px;border-top:1px solid #21262d"':'')+'>'+(ttl?'<div class="brief-title">'+esc(ttl)+'</div>':'')+'<div class="brief-head">'+(ttl?'':'<span class="brief-tag" style="margin-left:0">'+kt+'</span>')+'<span>작성 '+esc(briefTime(E.written_at))+'</span>'
     +(lab?'<span class="bj" style="color:'+col+'">● AI 시장 판단 '+esc(lab)+'</span>':'<span class="bj">AI 시장 판단 미확보</span>')+'</div>';
   if(E.kind==='update'&&E.note) h+='<div class="brief-ln">↳ '+esc(E.note)+'</div>';
   (E.lines||[]).forEach(function(l){ h+='<div class="brief-ln">'+esc(l)+'</div>'; });
