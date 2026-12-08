@@ -41,10 +41,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Apple SD Gothic Ne
 .vtab{flex-shrink:0;padding:4px 8px;border-radius:15px;border:1px solid #334155;cursor:pointer;
   font-size:11px;font-weight:600;background:transparent;white-space:nowrap;}
 .vtab .c{opacity:0.8;font-size:10px;}
-#fbar{display:none;justify-content:center;align-items:center;padding:2px 0 7px;cursor:pointer;
-  color:#94A3B8;font-size:13px;line-height:1;}
+/* [RPT-HDRFOLD-TOGGLE-20261208] #fbar 는 펼침(▲)·접힘(▼) 양쪽에 보인다 — 표시 전용 */
+#fbar{display:flex;justify-content:center;align-items:center;padding:2px 0 7px;cursor:pointer;
+  color:#94A3B8;font-size:13px;line-height:1;-webkit-tap-highlight-color:transparent;}
 .hdr.fold #fmenu{display:none}
-.hdr.fold #fbar{display:flex}
 .vtab.vbuy{color:#4ADE80;}.vtab.vcan{color:#67E8F9;}.vtab.vhold{color:#FBBF24;}.vtab.vavoid{color:#F87171;}
 .vtab.vbuy.active{background:#166534;border-color:#22C55E;color:#fff;}
 .vtab.vcan.active{background:#164E63;border-color:#22D3EE;color:#fff;}
@@ -220,7 +220,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Apple SD Gothic Ne
     </div>
   </div>
   <div id="fmenu"><div class="tabs" id="secRow"><button class="tab active" data-sec="all">전체 <span class="c">238</span></button><button class="tab" data-sec="it">IT <span class="c">52</span></button><button class="tab" data-sec="healthcare">헬스케어 <span class="c">74</span></button><button class="tab" data-sec="comm">커뮤 <span class="c">13</span></button><button class="tab" data-sec="financial">금융 <span class="c">14</span></button><button class="tab" data-sec="cons-cyclical">경기소비 <span class="c">23</span></button><button class="tab" data-sec="cons-defensive">필수소비 <span class="c">11</span></button><button class="tab" data-sec="industrial">산업 <span class="c">23</span></button><button class="tab" data-sec="materials">소재 <span class="c">5</span></button><button class="tab" data-sec="energy">에너지 <span class="c">10</span></button><button class="tab" data-sec="utilities">유틸 <span class="c">1</span></button><button class="tab" data-sec="realestate">부동산 <span class="c">12</span></button><button class="tab" data-sec="unknown">기타 <span class="c">0</span></button></div><div class="tabs attrRow"><button class="tab attr" data-attr="ai">🤖 AI <span class="c">64</span></button><button class="tab attr" data-attr="unicorn">🦄 유니콘 <span class="c">7</span></button><button class="tab attr" data-attr="fresh">☀️ 신선주도주 <span class="c">36</span></button></div><div class="vtabs"><button class="vtab vtarget" data-vfilter="target">🟩 매수대상 <span class="c">0</span></button><button class="vtab vbuy" data-vfilter="buy">🟢 매수고려 <span class="c">48</span></button><button class="vtab vcan" data-vfilter="can">🔵 매수가능 <span class="c">46</span></button><button class="vtab vhold" data-vfilter="hold">🟡 관망 <span class="c">136</span></button><button class="vtab vavoid" data-vfilter="avoid">🔴 회피 <span class="c">8</span></button><button class="tab-util" id="xall">전체 펼치기 ▼</button></div><div class="sortRow"><span class="slab">정렬</span><button class="sbtn on" data-key="rs">RS <span class="ar">↓</span></button><button class="sbtn" data-key="gkey">등급 <span class="ar">↓</span></button><button class="sbtn" data-key="comp">COMP <span class="ar">↓</span></button><button class="sbtn" data-key="compx">COMP-X <span class="ar">↓</span></button></div></div>
-  <div id="fbar" title="필터 펼치기">▼</div>
+  <div id="fbar" role="button" title="필터 접기" aria-label="필터 접기">▲</div>
 </div>
 <div class="wrap">
 <a class="regime-line" href="regime_us.html" aria-label="미장 진입 경보 — 확정 상태 3/4 위험, 상세 보기"><span class="rg-lamp"><i style="background:#30363d"></i><i style="background:#FF6D00"></i><i style="background:#FFD600"></i><i style="background:#8BC34A"></i><i style="background:#4FC3F7"></i></span><span>미장 진입 경보 3/4</span><span class="rg-lamp"><i style="background:#30363d"></i><i style="background:#FF6D00"></i><i style="background:#FFD600"></i><i style="background:#8BC34A"></i><i style="background:#4FC3F7"></i></span></a>
@@ -10582,18 +10582,59 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Apple SD Gothic Ne
     });
   });
   /* COMP100-JS-END */
-  // 스크롤 시 필터 메뉴 자동 접힘 + ▼ 클릭으로 재펼침 [2026-07-24]
+  // 스크롤 시 필터 메뉴 자동 접힘 + 화살표(#fbar) 접기·펴기 [2026-07-24, RPT-HDRFOLD-TOGGLE-20261208]
+  // 접힘으로 .hdr 가 줄어든 만큼 margin-bottom 으로 채워 문서 흐름(아래 내용 위치·전체 높이)을 유지한다.
   var hdrEl=document.querySelector('.hdr'),fbarEl=document.getElementById('fbar');
   if(hdrEl&&fbarEl){
-    var fManual=false,fOpenY=0;
+    var fManual=false,fOpenY=0,fHold=false;
+    var hE=0,hF=0,mDone=false;
+    function flowTop(){var nx=hdrEl.nextElementSibling;return nx.getBoundingClientRect().top+(window.scrollY||0);}
+    function measure(){
+      try{
+        var was=hdrEl.classList.contains('fold'),mb=hdrEl.style.marginBottom;
+        hdrEl.style.marginBottom='0px';
+        hdrEl.classList.remove('fold');hE=flowTop();
+        hdrEl.classList.add('fold');hF=flowTop();
+        if(!was)hdrEl.classList.remove('fold');
+        hdrEl.style.marginBottom=mb;
+      }catch(err){hE=0;hF=0;}
+      mDone=true;
+    }
+    function gap(){return (hE>hF&&hF>0)?(hE-hF):0;}
+    function label(on){
+      var t=on?'필터 펼치기':'필터 접기';
+      fbarEl.textContent=on?'▼':'▲';
+      fbarEl.setAttribute('title',t);fbarEl.setAttribute('aria-label',t);
+    }
+    function setFold(on){
+      if(!mDone)measure();
+      if(on===hdrEl.classList.contains('fold'))return;
+      if(on){hdrEl.classList.add('fold');hdrEl.style.marginBottom=gap()+'px';}
+      else{hdrEl.classList.remove('fold');hdrEl.style.marginBottom='0px';}
+      label(on);
+    }
+    function remeasure(){
+      measure();
+      hdrEl.style.marginBottom=hdrEl.classList.contains('fold')?gap()+'px':'0px';
+    }
+    window.addEventListener('resize',remeasure);
+    window.addEventListener('orientationchange',remeasure);
+    window.addEventListener('load',remeasure);
     window.addEventListener('scroll',function(){
       var y=window.scrollY||document.documentElement.scrollTop||0;
-      if(y<60){hdrEl.classList.remove('fold');fManual=false;return;}
-      if(fManual){if(Math.abs(y-fOpenY)>300){fManual=false;hdrEl.classList.add('fold');}return;}
-      hdrEl.classList.add('fold');
+      if(y<60){if(fHold)return;setFold(false);fManual=false;return;}
+      fHold=false;
+      if(fManual){if(Math.abs(y-fOpenY)>300){fManual=false;setFold(true);}return;}
+      setFold(true);
     },{passive:true});
     fbarEl.addEventListener('click',function(){
-      hdrEl.classList.remove('fold');fManual=true;fOpenY=window.scrollY||0;
+      var y=window.scrollY||document.documentElement.scrollTop||0;
+      if(hdrEl.classList.contains('fold')){
+        setFold(false);fHold=false;
+        if(y<60){fManual=false;}else{fManual=true;fOpenY=y;}
+      }else{
+        setFold(true);fManual=false;fHold=(y<60);
+      }
     });
   }
 })();
