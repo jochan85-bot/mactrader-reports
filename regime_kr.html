@@ -130,6 +130,28 @@ ul{padding-left:19px}ul li{margin:6px 0;font-size:13.5px;line-height:1.7}
 .gl{font-size:13.5px;line-height:1.75;color:#c9d1d9}.gl b{color:#e6edf3}
 h2{font-size:15px;color:#e6edf3;margin:28px 0 10px;padding-bottom:6px;border-bottom:1px solid #21262d}
 h3{font-size:13.5px;color:#58a6ff;margin:18px 0 6px}
+
+.alv{border:1px solid #30363d;border-radius:8px;padding:12px;margin:6px 0 8px;background:#0d1117}
+.alv-top{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.alv-pill{display:inline-block;border-radius:999px;padding:3px 11px;font-size:12px;font-weight:700;line-height:1.5}
+.alv-name{font-size:17px;font-weight:700;line-height:1.4;color:#e6edf3;word-break:keep-all;overflow-wrap:anywhere}
+.alv-meta{font-size:12px;color:#8b949e;line-height:1.6;margin-top:4px;word-break:keep-all;overflow-wrap:anywhere}
+.alv-sep{border-top:1px dashed #30363d;margin:10px 0 8px}
+.alv-h{font-size:11px;color:#8b949e;margin-bottom:4px}
+.alv-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 10px;font-size:13px;line-height:1.7;color:#c9d1d9;word-break:keep-all;overflow-wrap:anywhere}
+.alv-row .r{font-size:12px;color:#8b949e;white-space:nowrap}
+.alv-sum{font-size:13px;font-weight:700;color:#e6edf3;margin-top:4px;line-height:1.6}
+.alv-lb{border:1px solid #30363d;border-radius:8px;padding:10px 12px;margin:8px 0 6px}
+.alv-lb-top{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 8px;margin-bottom:4px}
+.alv-lb-top b{font-size:13px;color:#e6edf3}
+.alv-badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:11px;font-weight:700;line-height:1.6;white-space:nowrap}
+.alv-g{background:rgba(63,185,80,.15);color:#3fb950;border:1px solid #2ea04366}
+.alv-o{background:rgba(240,136,62,.15);color:#f0883e;border:1px solid #f0883e66}
+.alv-r{background:rgba(248,81,73,.15);color:#f85149;border:1px solid #f8514966}
+.alv-n{background:transparent;color:#8b949e;border:1px solid #30363d}
+.alv-i{white-space:nowrap}
+.alv-on{color:#ff7b72;font-weight:700}.alv-off{color:#6e7681}.alv-na{color:#8b949e}
+.alv-fine{font-size:11px;color:#6e7681;margin-top:6px;line-height:1.6}
 </style>
 </head>
 <body>
@@ -661,6 +683,39 @@ function briefTitle(R, E){
   var wd='일월화수목금토'[new Date(Date.UTC(+m[1],+m[2]-1,+m[3])).getUTCDay()];
   return (us?'🇺🇸':'🇰🇷')+(upd?'🔔':'🏁')+' '+(us?'미장':'국장')+' '+(upd?'장전':'마감')+' 브리핑 '+ds+' ('+wd+')';
 }
+
+function alertViewHtml(av){
+  try{
+    var st=ST[av.level]; if(!st) return '';
+    var dot=function(b){ return (b===null||b===undefined)?'<span class="alv-na">－</span>':(b?'<span class="alv-on">●</span>':'<span class="alv-off">○</span>'); };
+    var pct=function(v){ return (v===null||v===undefined)?'계산 불가':((v<0?'−':'+')+Math.abs(v).toFixed(1)+'%'); };
+    var it=function(b,nm){ return '<span class="alv-i">'+dot(b)+esc(nm)+'</span>'; };
+    var pts=function(v){ return (v===null||v===undefined)?'':' · '+v+'점'; };
+    var h='<div class="brief-sec">'+esc(BRIEF_HDR.alert)+'</div><div class="alv">';
+    h+='<div class="alv-top"><span class="alv-pill" style="background:'+st.c+';color:'+st.tx+'">'+esc(av.level)+'단계</span><span class="alv-name">'+esc(av.level_name)+' · ('+esc(av.tag)+')</span></div>';
+    h+='<div class="alv-meta">'+esc(av.meta)+'</div><div class="alv-sep"></div><div class="alv-h">구성 요소</div>';
+    h+='<div class="alv-row"><span>호흡폭 신호 '+av.flags.map(function(f){ return it(f.on,f.name); }).join(' ')+'</span><span class="r">'+esc(av.flag_on)+'/4'+pts(av.breadth_pts)+'</span></div>';
+    h+='<div class="alv-row"><span>지수 낙폭 코스피 '+pct(av.dd.ks)+' · 코스닥 '+pct(av.dd.kq)+'</span><span class="r">'+((av.index_pts===null||av.index_pts===undefined)?'':esc(av.index_pts)+'점')+'</span></div>';
+    h+='<div class="alv-sum">'+((av.total===null||av.total===undefined)?('신호 '+esc(av.flag_on)+'/4 켜짐으로 '+esc(av.level)+'단계'):('합산 '+esc(av.total)+'점 → '+esc(av.level)+'단계 구간'))+'</div></div>';
+    var lb=av.longbear;
+    if(lb){
+      var lab=lb.label, cls='alv-n', txt='자료 없음';
+      if(lab){ txt=lab; cls=(lab==='없음')?'alv-g':(lab.indexOf('진행 확인')===0?'alv-r':(lab.indexOf('위험 신호')===0?'alv-o':'alv-n')); }
+      h+='<div class="alv-lb"><div class="alv-lb-top"><b>🧭 장기형 신호</b><span class="alv-badge '+cls+'">'+esc(txt)+'</span></div>';
+      if(lab){
+        var miss=lb.items.some(function(i){ return i.on===null||i.on===undefined; })||(lb.ref&&(lb.ref.on===null||lb.ref.on===undefined));
+        h+='<div class="alv-row"><span>'+lb.items.map(function(i){ return it(i.on,i.name); }).join(' ')+(miss?' <span class="alv-na">(－ 자료 없음)</span>':'')+'</span></div>';
+        if(lb.ref){
+          var rt=(lb.ref.on===null||lb.ref.on===undefined)?'':(lb.ref.on?'(최근 24개월 안에 있었음)':'(최근 24개월 안에 없었음)');
+          h+='<div class="alv-row"><span>참고 '+it(lb.ref.on,lb.ref.name)+rt+'</span></div>';
+        }
+      }
+      h+='<div class="alv-fine">경보 단계에는 쓰이지 않는 참고 표시 · ●켜짐 ○꺼짐</div></div>';
+    }
+    return h;
+  }catch(e){ console.error(e); return ''; }
+}
+
 /* 같은 기준 세션에 개장 전 갱신(위)과 본 브리핑(아래)을 둘 다 보관 — 구 형식(entries 없음)도 읽는다 */
 function briefEntry(R, E, i){
   var S=E.sections||{}, j=S.judge, lab=E.label||(j&&j.label)||'', emo=E.emoji||(j&&j.emoji)||'', col=lab?(BRIEF_COLOR[emo]||'#8b949e'):'#8b949e';
@@ -669,7 +724,7 @@ function briefEntry(R, E, i){
     +(lab?'<span class="bj" style="color:'+col+'">● AI 시장 판단 '+esc(lab)+'</span>':'<span class="bj">AI 시장 판단 미확보</span>')+'</div>';
   if(E.kind==='update'&&E.note) h+='<div class="brief-ln">↳ '+esc(E.note)+'</div>';
   (E.lines||[]).forEach(function(l){ h+='<div class="brief-ln">'+esc(l)+'</div>'; });
-  if(S.alert) h+=briefSec('alert', S.alert);
+  if(E.alert_view){ var _av=alertViewHtml(E.alert_view); h+=(_av||(S.alert?briefSec('alert', S.alert):'')); } else if(S.alert) h+=briefSec('alert', S.alert);
   if(j){
     h+='<div class="brief-sec">'+esc(BRIEF_HDR.judge)+'</div><div class="brief-judge" style="color:'+col+'">'+esc(j.emoji+' '+j.label)+(j.summary?'<span style="color:#e6edf3;font-weight:400"> — '+esc(j.summary)+'</span>':'')+'</div>';
   }
