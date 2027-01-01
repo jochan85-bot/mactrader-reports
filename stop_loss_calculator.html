@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Stop-Loss 계산기 (M50) — MacTrader</title>
+<title>Stop-Loss 계산기 — MacTrader</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <style>
   :root {
@@ -218,6 +218,14 @@
     margin-top: 4px;
   }
 
+  .mtabs { display:flex; gap:8px; margin:0 0 12px; }
+  .mtab { flex:1; padding:10px; border-radius:10px; border:1px solid #2a2d3a; background:#14161f; color:#7a7f96; font-weight:700; cursor:pointer; }
+  .mtab.on { background:#23283a; color:#fff; border-color:var(--accent); }
+  .ubtn { width:100%; padding:12px; border-radius:10px; border:0; background:var(--accent); color:#fff; font-weight:700; margin-top:10px; cursor:pointer; }
+  details summary { cursor:pointer; color:#7a7f96; font-size:0.8rem; margin:6px 0; }
+  select#uTight { width:100%; padding:10px; border-radius:8px; background:var(--input-bg); color:var(--text); border:1px solid #2a2d3a; }
+  .ufirst { border:1px solid var(--accent); border-radius:10px; padding:10px 12px; margin:8px 0 10px; line-height:1.55; font-size:0.9rem; }
+  .uwarn, .uerr { color:#f0b35a; font-size:0.76rem; margin-top:8px; line-height:1.5; }
   @media (max-width: 480px) {
     .grid2 { grid-template-columns: 1fr; }
   }
@@ -227,6 +235,63 @@
 <div class="container">
 
   <h1>Stop-Loss 계산기</h1>
+  <p class="subtitle">미장과 국장은 청산 규칙이 다릅니다. 시장을 먼저 고르세요.</p>
+  <div class="mtabs">
+    <button type="button" class="mtab on" id="tabUS" onclick="showMarket('US')">🇺🇸 미장</button>
+    <button type="button" class="mtab" id="tabKR" onclick="showMarket('KR')">🇰🇷 국장</button>
+  </div>
+
+  <div id="paneUS">
+    <div class="card">
+      <div class="card-title">첫 매수 정보</div>
+      <div class="grid2">
+        <div class="field"><label>티커</label><input type="text" id="uTicker" placeholder="AAPL" autocomplete="off" autocapitalize="characters"></div>
+        <div class="field"><label>첫 매수일</label><input type="text" id="uDate" placeholder="2026-10-15"><div class="hint">팔았다가 되샀어도 <b>맨 처음</b> 산 날</div></div>
+      </div>
+      <div class="field"><label>첫 매수가 ($)</label><input type="number" id="uE0" step="any" min="0" placeholder="58.57"></div>
+      <div class="card-title" style="margin-top:6px;">되산 경우에만</div>
+      <div class="grid2">
+        <div class="field"><label>되산 값 ($)</label><input type="number" id="uRe" step="any" min="0" placeholder="비워 두면 첫 매수분"></div>
+        <div class="field"><label>되산 날</label><input type="text" id="uReDate" placeholder="2026-12-31"></div>
+      </div>
+      <details>
+        <summary>직접 입력 (비워 두면 일봉에서 자동 계산)</summary>
+        <div class="grid2">
+          <div class="field"><label>첫 매수 뒤 최고 종가 ($)</label><input type="number" id="uP" step="any" min="0"></div>
+          <div class="field"><label>ATR20 (20일 평균 변동폭, $)</label><input type="number" id="uAtr" step="any" min="0"></div>
+        </div>
+        <div class="grid2">
+          <div class="field"><label>현재가 ($)</label><input type="number" id="uCur" step="any" min="0"></div>
+          <div class="field"><label>변동성 조임</label>
+            <select id="uTight"><option value="auto">자동 판정</option><option value="on">켜짐 (ATR 3배)</option><option value="off">꺼짐 (ATR 8배)</option></select></div>
+        </div>
+      </details>
+      <button id="uBtn" class="ubtn" onclick="usCalculate()">📊 손절선 계산</button>
+    </div>
+    <div id="uErr" class="uerr"></div>
+    <div class="card" id="uResult" style="display:none">
+      <div class="result-ticker"><span class="sym" id="uSym"></span><span class="meta" id="uMeta"></span></div>
+      <div class="ufirst" id="uFirst"></div>
+      <div class="brow"><span class="blabel">장중 손절선 <small id="uIntraNote"></small></span><span class="bval" id="uIntra"></span></div>
+      <div class="brow"><span class="blabel">마감 청산선 <small id="uLineNote"></small></span><span class="bval" id="uLine"></span></div>
+      <div class="brow"><span class="blabel">첫 매수 뒤 최고 종가</span><span class="bval" id="uOP"></span></div>
+      <div class="brow"><span class="blabel">ATR20</span><span class="bval" id="uOAtr"></span></div>
+      <div class="brow"><span class="blabel">변동성 조임</span><span class="bval" id="uOTight"></span></div>
+      <div class="uwarn" id="uWarn"></div>
+    </div>
+    <div class="explain-compact">
+      <div class="explain-title">미장 청산 규칙</div>
+      <div class="phase-row"><div class="phase-num">1</div><div class="phase-content"><div class="pname">장중 손절선</div>
+        <div class="pdesc">첫 매수분은 산 값 <b>−8%</b>, 되산 분은 되산 값 <b>−6%</b>. 산 뒤 종가가 한 번이라도 <b>+16%</b>에 닿으면 산 값(본전)으로 올라갑니다. 장중에 닿으면 바로 팝니다.</div></div></div>
+      <div class="phase-row"><div class="phase-num">2</div><div class="phase-content"><div class="pname">마감 청산선</div>
+        <div class="pdesc">처음 산 뒤의 <b>최고 종가 − 8 × ATR20</b>. 최근 5일 변동률이 처음 살 무렵(직전 250일 평균)의 1.5배 이상이고 주가가 첫 매수가보다 높으면 <b>3 × ATR20</b>으로 조입니다. 마감 무렵에 이 선 아래면 팝니다. 선은 변동폭에 따라 내려갈 수도 있습니다.</div></div></div>
+      <div class="phase-row"><div class="phase-num">3</div><div class="phase-content"><div class="pname">먼저 걸리는 선</div>
+        <div class="pdesc">두 선 중 <b>높은 쪽</b>이 먼저 걸립니다. 장중 손절선은 장중에, 마감 청산선은 마감 무렵에만 판정합니다.</div></div></div>
+    </div>
+  </div>
+
+  <div id="paneKR" style="display:none">
+  <h2 style="font-size:1.05rem;margin:4px 0 2px;">국장 계산기</h2>
   <p class="subtitle">MacTrader <b>M50 청산 바닥</b> — 진입일부터 일봉 재현 시뮬레이션</p>
 
   <div class="card">
@@ -431,6 +496,7 @@
   <div style="text-align:center;font-size:0.72rem;color:#3a3f55;padding-top:4px;">
     📡 Yahoo Finance · 일봉 종가·저가 기준 · LLM 없음 · 토큰 0원
   </div>
+  </div><!-- /paneKR -->
 
 </div>
 
@@ -1038,7 +1104,119 @@ function drawTheoryChart(entryPrice, isp, n, maVal, cycleMax, isKr) {
   });
 }
 
-document.addEventListener('keydown', e => { if (e.key === 'Enter') calculate(); });
+// ── 미장 새 청산 규칙 ─────────────────────────────────
+function showMarket(m) {
+  document.getElementById('paneUS').style.display = m === 'US' ? 'block' : 'none';
+  document.getElementById('paneKR').style.display = m === 'KR' ? 'block' : 'none';
+  document.getElementById('tabUS').classList.toggle('on', m === 'US');
+  document.getElementById('tabKR').classList.toggle('on', m === 'KR');
+}
+const US_RULE = { ATR_N: 20, SHORT_N: 5, BASE_N: 250, TIGHT: 1.5, M_WIDE: 8, M_TIGHT: 3, MIN_BARS_TIGHT: 61, PROOF: 0.16, ISP1: 0.08, ISPR: 0.06 };
+/*US-CALC-BEGIN*/
+// bars = [{date,high,low,close}] 오래→최신, 마지막 = 오늘(장중이면 진행 중 값). 반환값의 null = 산출 불가.
+function usTrail(bars, k0, E0, cur, R) {
+  const tr = [], r = [];
+  let pc = null;
+  for (const b of bars) {
+    if (pc === null) { tr.push(b.high - b.low); r.push(null); }
+    else {
+      const t = Math.max(b.high - b.low, Math.abs(b.high - pc), Math.abs(b.low - pc));
+      tr.push(t); r.push(pc > 0 ? t / pc : null);
+    }
+    pc = b.close;
+  }
+  const mean = xs => { const ys = xs.filter(x => x !== null); return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : null; };
+  let i = bars.findIndex(b => b.date >= k0);
+  if (i < 0) i = bars.length;
+  const atr = tr.length >= R.ATR_N ? tr.slice(-R.ATR_N).reduce((a, b) => a + b, 0) / R.ATR_N : null;
+  const B = i >= R.BASE_N ? mean(r.slice(i - R.BASE_N, i)) : null;
+  const S = mean(r.slice(-R.SHORT_N));
+  const tight = bars.length >= R.MIN_BARS_TIGHT && B !== null && B > 0 && S !== null && S / B >= R.TIGHT && cur > E0;
+  const P = Math.max(cur, ...bars.slice(i).map(b => b.close));
+  return { atr, B, S, tight, P, covered: bars.length > 0 && bars[0].date <= k0 };
+}
+// 산 값(leg) 기준 장중 손절선. closes = 그 매수일 이후 종가들.
+function usIntraday(leg, isRebuy, closes, R) {
+  const proven = closes.length > 0 && Math.max(...closes) >= leg * (1 + R.PROOF);
+  return { proven, stop: proven ? leg : leg * (1 - (isRebuy ? R.ISPR : R.ISP1)) };
+}
+/*US-CALC-END*/
+async function usBars(ticker) {
+  const yUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${ticker}?range=5y&interval=1d`;
+  let result = null;
+  for (const proxy of PROXIES) {
+    try { result = await fetchViaProxy(proxy, yUrl, 12000); break; } catch (e) { /* 다음 경로 */ }
+  }
+  if (!result) throw new Error('fetch');
+  const off = Number(result.meta?.gmtoffset ?? 0);
+  const q = result.indicators?.quote?.[0] ?? {};
+  const adj = result.indicators?.adjclose?.[0]?.adjclose ?? [];
+  const out = [];
+  (result.timestamp ?? []).forEach((ts, i) => {
+    const c = q.close?.[i], h = q.high?.[i], l = q.low?.[i];
+    if (c == null || h == null || l == null) return;
+    const f = adj[i] != null ? adj[i] / c : 1;           // 배당 조정(시스템과 같은 기준)
+    out.push({ date: new Date((ts + off) * 1000).toISOString().slice(0, 10), high: h * f, low: l * f, close: c * f });
+  });
+  return out;
+}
+async function usCalculate() {
+  const $ = id => document.getElementById(id);
+  const num = id => { const v = parseFloat($(id).value); return v > 0 ? v : null; };
+  const err = m => { $('uErr').textContent = m; };
+  err(''); $('uResult').style.display = 'none';
+  const ticker = $('uTicker').value.trim().toUpperCase();
+  const k0 = parseDate($('uDate').value || ''), E0 = num('uE0'), re = num('uRe');
+  const reDate = re ? parseDate($('uReDate').value || '') : null;
+  if (/^\d{6}$/.test(ticker)) { err('국장 종목은 위의 국장 탭에서 계산하세요.'); return; }
+  if (!E0) { err('첫 매수가를 입력해주세요.'); return; }
+  let bars = [];
+  if (ticker && k0) {
+    $('uBtn').disabled = true; $('uBtn').textContent = '⏳ 일봉 불러오는 중...';
+    try { bars = await usBars(ticker); } catch (e) { err('일봉을 불러오지 못했습니다. 아래 직접 입력 값으로 계산합니다.'); }
+    $('uBtn').disabled = false; $('uBtn').textContent = '📊 손절선 계산';
+  }
+  const R = US_RULE;
+  const cur = num('uCur') ?? (bars.length ? bars[bars.length - 1].close : null);
+  const t = bars.length && cur ? usTrail(bars, k0, E0, cur, R) : null;
+  const P = num('uP') ?? (t ? t.P : null), atr = num('uAtr') ?? (t ? t.atr : null);
+  const mode = $('uTight').value;
+  const tight = mode === 'on' ? true : mode === 'off' ? false : !!(t && t.tight);
+  if (!P || !atr) { err('최고 종가와 ATR20 이 필요합니다 — 티커·첫 매수일을 넣거나 직접 입력해주세요.'); return; }
+  const legStart = re ? reDate : k0;
+  const closes = legStart ? bars.filter(b => b.date >= legStart).map(b => b.close) : [];
+  if (!re) closes.push(...(num('uP') ? [num('uP')] : []));
+  const leg = re || E0;
+  const intra = usIntraday(leg, !!re, closes, R);
+  const m = tight ? R.M_TIGHT : R.M_WIDE;
+  const line = P - m * atr;
+  const $f = v => '$' + v.toFixed(2);
+  const pct = v => cur ? ` (현재가 ${((v / cur - 1) * 100).toFixed(1)}%)` : '';
+  $('uSym').textContent = ticker || '직접 입력';
+  $('uMeta').textContent = cur ? '현재가 ' + $f(cur) : '';
+  $('uIntra').textContent = $f(intra.stop) + pct(intra.stop);
+  $('uIntraNote').textContent = intra.proven ? '본전' : (re ? '되산 값 −6%' : '산 값 −8%');
+  $('uLine').textContent = $f(line) + pct(line);
+  $('uLineNote').textContent = '최고 종가 − ' + m + '×ATR20';
+  $('uOP').textContent = $f(P);
+  $('uOAtr').textContent = $f(atr);
+  $('uOTight').textContent = (tight ? '켜짐' : '꺼짐') + (t && t.B && t.S ? ` (최근 ÷ 기준 = ${(t.S / t.B).toFixed(2)}배)` : '');
+  const first = intra.stop >= line ? ['장중 손절선', intra.stop, '장중에 닿으면 바로 팝니다'] : ['마감 청산선', line, '마감 무렵에 아래면 팝니다'];
+  $('uFirst').innerHTML = `먼저 걸리는 선: <b>${first[0]} ${$f(first[1])}</b> — ${first[2]}.`
+    + (cur && cur < first[1] ? '<br>⚠️ 현재가가 이미 이 선 아래입니다.' : '');
+  const w = [];
+  if (t && t.B === null && mode === 'auto') w.push('첫 매수 전 250일치 일봉이 없어 조임 없이 계산했습니다.');
+  if (t && !t.covered && !num('uP')) w.push('일봉이 첫 매수일까지 닿지 않습니다 — 최고 종가를 직접 입력해주세요.');
+  if (re && !reDate) w.push('되산 날이 없어 본전 승격 여부를 판정하지 못했습니다(−6%로 표시).');
+  if (!bars.length && mode === 'auto') w.push('일봉 없이 계산해 조임은 꺼짐으로 두었습니다.');
+  $('uWarn').textContent = w.join(' ');
+  $('uResult').style.display = 'block';
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  if (document.getElementById('paneKR').style.display === 'none') usCalculate(); else calculate();
+});
 </script>
 </body>
 </html>
