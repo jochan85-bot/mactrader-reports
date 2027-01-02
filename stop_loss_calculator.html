@@ -51,6 +51,7 @@
   .field { margin-bottom: 14px; }
   .field label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 5px; font-weight: 500; }
   .field input[type="text"],
+  .field input[type="date"],
   .field input[type="number"] {
     width: 100%;
     background: var(--input-bg);
@@ -62,6 +63,7 @@
     outline: none;
     transition: border-color .15s;
   }
+  #paneUS .field input[type="date"] { min-width: 0; min-height: 44px; padding: 10px 10px; font-family: inherit; color-scheme: dark; -webkit-appearance: none; appearance: none; }
   .field input:focus { border-color: var(--accent); }
   .field input::placeholder { color: var(--muted); font-size: 0.88rem; }
   .field .hint { font-size: 0.72rem; color: var(--muted); margin-top: 4px; line-height: 1.5; }
@@ -245,16 +247,17 @@
     <div class="card">
       <div class="card-title">첫 매수 정보</div>
       <div class="grid2">
-        <div class="field"><label>티커</label><input type="text" id="uTicker" placeholder="AAPL" autocomplete="off" autocapitalize="characters"></div>
-        <div class="field"><label>첫 매수일</label><input type="text" id="uDate" placeholder="2026-10-15"><div class="hint">팔았다가 되샀어도 <b>맨 처음</b> 산 날</div></div>
+        <div class="field"><label>티커</label><input type="text" id="uTicker" placeholder="예: AAPL" autocomplete="off" autocapitalize="characters"></div>
+        <div class="field"><label>첫 매수일</label><input type="date" id="uDate"><div class="hint">팔았다가 되샀어도 <b>맨 처음</b> 산 날</div></div>
       </div>
-      <div class="field"><label>첫 매수가 ($)</label><input type="number" id="uE0" step="any" min="0" placeholder="58.57"></div>
+      <div class="field"><label>첫 매수가 ($)</label><input type="number" id="uE0" step="any" min="0" placeholder="예: 58.57"></div>
       <div class="card-title" style="margin-top:6px;">되산 경우에만</div>
       <div class="grid2">
         <div class="field"><label>되산 값 ($)</label><input type="number" id="uRe" step="any" min="0" placeholder="비워 두면 첫 매수분"></div>
-        <div class="field"><label>되산 날</label><input type="text" id="uReDate" placeholder="2026-12-31"></div>
+        <div class="field"><label>되산 날</label><input type="date" id="uReDate"></div>
       </div>
-      <details>
+      <div id="uErr" class="uerr"></div>
+      <details id="uManual">
         <summary>직접 입력 (비워 두면 일봉에서 자동 계산)</summary>
         <div class="grid2">
           <div class="field"><label>첫 매수 뒤 최고 종가 ($)</label><input type="number" id="uP" step="any" min="0"></div>
@@ -268,7 +271,6 @@
       </details>
       <button id="uBtn" class="ubtn" onclick="usCalculate()">📊 손절선 계산</button>
     </div>
-    <div id="uErr" class="uerr"></div>
     <div class="card" id="uResult" style="display:none">
       <div class="result-ticker"><span class="sym" id="uSym"></span><span class="meta" id="uMeta"></span></div>
       <div class="ufirst" id="uFirst"></div>
@@ -1141,13 +1143,109 @@ function usIntraday(leg, isRebuy, closes, R) {
   return { proven, stop: proven ? leg : leg * (1 - (isRebuy ? R.ISPR : R.ISP1)) };
 }
 /*US-CALC-END*/
-async function usBars(ticker) {
-  const yUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${ticker}?range=5y&interval=1d`;
-  let result = null;
-  for (const proxy of PROXIES) {
-    try { result = await fetchViaProxy(proxy, yUrl, 12000); break; } catch (e) { /* 다음 경로 */ }
+// ── 미장 일봉: ① 공개 차트 저장소(같은 사이트) ② 중계 서버에 동시에 요청 [BO-CALCFIX-LEADFILTER-20270102] ──
+const US_STORE = 'https://jochan85-bot.github.io/mt-charts/data/';
+const US_WAIT_MS = 15000;
+const US_EXTRA_PROXIES = [
+  { name: 'allorigins-2', build: u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u.replace('//query1.', '//query2.')) },
+];
+// 미국 증시 휴장일 — 저장소 일봉이 최신인지·빠진 날이 있는지 볼 때만 쓴다(2028 뒤의 휴장일은 "낡음"으로 보고 중계 서버로 간다).
+const US_HOLIDAYS = ['2026-01-01','2026-01-19','2026-02-16','2026-04-03','2026-05-25','2026-06-19','2026-07-03','2026-09-07','2026-11-26','2026-12-25',
+                     '2027-01-01','2027-01-18','2027-02-15','2027-03-26','2027-05-31','2027-06-18','2027-07-05','2027-09-06','2027-11-25','2027-12-24',
+                     '2028-01-17','2028-02-21','2028-04-14','2028-05-29','2028-06-19','2028-07-04','2028-09-04','2028-11-23','2028-12-25'];
+function usClock(now) {
+  const p = {};
+  new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(now).forEach(x => { p[x.type] = x.value; });
+  return { date: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
+}
+function usIsSession(date) {
+  const dow = new Date(date + 'T12:00:00Z').getUTCDay();
+  return dow !== 0 && dow !== 6 && !US_HOLIDAYS.includes(date);
+}
+// 저장소에 이미 들어 있어야 하는 마지막 거래일(뉴욕 18시 전이면 오늘은 아직 없을 수 있다).
+function usLastSession(now) {
+  const c = usClock(now);
+  if (usIsSession(c.date) && c.min >= 18 * 60) return c.date;
+  const d = new Date(c.date + 'T12:00:00Z');
+  do { d.setUTCDate(d.getUTCDate() - 1); } while (!usIsSession(d.toISOString().slice(0, 10)));
+  return d.toISOString().slice(0, 10);
+}
+// from 이후 일봉에서 중간에 빠진 거래일(휴장일 목록이 있는 2026년부터만 본다).
+function usMissing(bars, from) {
+  const out = [], start = Math.max(1, Math.min(bars.findIndex(b => b.date >= from), bars.length - 20));
+  for (let i = start; i < bars.length; i++) {
+    const d = new Date(bars[i - 1].date + 'T12:00:00Z');
+    for (let k = 0; k < 15; k++) {
+      d.setUTCDate(d.getUTCDate() + 1);
+      const s = d.toISOString().slice(0, 10);
+      if (s >= bars[i].date) break;
+      if (s >= '2026-01-01' && usIsSession(s)) out.push(s);
+    }
   }
-  if (!result) throw new Error('fetch');
+  return out;
+}
+function usMarketOpen(now) {
+  const c = usClock(now);
+  return usIsSession(c.date) && c.min >= 9 * 60 + 30 && c.min < 16 * 60;
+}
+async function usGetJson(url, timeoutMs) {
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, cache: 'no-cache' });
+    if (!res.ok) { const e = new Error('HTTP ' + res.status); e.status = res.status; throw e; }
+    return await res.json();
+  } finally { clearTimeout(to); }
+}
+async function usStore(ticker) {
+  if (!/^[A-Z0-9][A-Z0-9.\-]{0,9}$/.test(ticker)) return { why: '이 종목 없음' };
+  try {
+    const [d, sus] = await Promise.all([
+      usGetJson(US_STORE + 'US/' + ticker + '.json', 8000),
+      usGetJson(US_STORE + '_suspect.json', 8000).catch(() => null),
+    ]);
+    if (sus && sus.US && Object.prototype.hasOwnProperty.call(sus.US, ticker)) return { why: '이 종목은 가격 불연속 점검 중' };
+    const bars = [];
+    (d.t || []).forEach((n, i) => {
+      const s = String(n), c = d.c[i], h = d.h[i], l = d.l[i];
+      if (c == null || h == null || l == null) return;
+      bars.push({ date: s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8), high: h, low: l, close: c });
+    });
+    if (!bars.length) return { why: '자료 없음' };
+    return { bars, last: bars[bars.length - 1].date };
+  } catch (e) {
+    return { why: e.status === 404 ? '이 종목 없음' : '접속 실패' };
+  }
+}
+async function usRelay(ticker, k0) {
+  const day = 86400, today = Math.floor(Date.now() / 1000 / day) * day;
+  let p1 = today - 3 * 366 * day;                                   // 기본 3년
+  const need = Date.parse(k0 + 'T00:00:00Z') / 1000 - 400 * day;    // 첫 매수 전 250봉이 들어가게
+  if (need < p1) p1 = need;
+  const yUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${ticker}?period1=${p1}&period2=${today + day}&interval=1d`;
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), US_WAIT_MS);
+  const fails = [];
+  let result;
+  try {
+    result = await Promise.any(PROXIES.concat(US_EXTRA_PROXIES).map(async proxy => {
+      try {
+        const res = await fetch(proxy.build(yUrl), { signal: ctrl.signal });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const r = parseYahoo(await res.json());
+        if (!r || !r.timestamp) throw new Error('자료 없음');
+        return r;
+      } catch (e) {
+        const why = ctrl.signal.aborted ? '15초 초과' : (e.name === 'TypeError' ? '접속 거부' : String(e.message).slice(0, 20));
+        fails.push(proxy.name + ' ' + why);
+        throw e;
+      }
+    }));
+  } catch (e) {
+    throw new Error(fails.join(', '));
+  } finally { clearTimeout(to); }
+  ctrl.abort();                                                     // 늦은 요청은 취소
   const off = Number(result.meta?.gmtoffset ?? 0);
   const q = result.indicators?.quote?.[0] ?? {};
   const adj = result.indicators?.adjclose?.[0]?.adjclose ?? [];
@@ -1158,22 +1256,43 @@ async function usBars(ticker) {
     const f = adj[i] != null ? adj[i] / c : 1;           // 배당 조정(시스템과 같은 기준)
     out.push({ date: new Date((ts + off) * 1000).toISOString().slice(0, 10), high: h * f, low: l * f, close: c * f });
   });
+  if (!out.length) throw new Error('일봉이 비어 있음');
   return out;
+}
+async function usBars(ticker, k0) {
+  const st = await usStore(ticker);
+  const fresh = !!st.bars && st.last >= usLastSession(new Date());
+  if (fresh && st.bars[0].date <= k0) return { bars: st.bars, src: 'store' };
+  try {
+    return { bars: await usRelay(ticker, k0), src: 'relay' };
+  } catch (e) {
+    if (fresh) return { bars: st.bars, src: 'store' };             // 첫 매수일까지 안 닿으면 아래 경고가 뜬다
+    const why = st.bars ? `공개 일봉은 ${st.last} 까지라 쓰지 않음` : `공개 일봉 ${st.why}`;
+    throw new Error(`${why} · 중계 서버 실패: ${e.message}`);
+  }
 }
 async function usCalculate() {
   const $ = id => document.getElementById(id);
   const num = id => { const v = parseFloat($(id).value); return v > 0 ? v : null; };
   const err = m => { $('uErr').textContent = m; };
+  if ($('uBtn').disabled) return;
   err(''); $('uResult').style.display = 'none';
   const ticker = $('uTicker').value.trim().toUpperCase();
   const k0 = parseDate($('uDate').value || ''), E0 = num('uE0'), re = num('uRe');
   const reDate = re ? parseDate($('uReDate').value || '') : null;
+  const manual = !!(num('uP') && num('uAtr'));
   if (/^\d{6}$/.test(ticker)) { err('국장 종목은 위의 국장 탭에서 계산하세요.'); return; }
   if (!E0) { err('첫 매수가를 입력해주세요.'); return; }
-  let bars = [];
+  if (!manual && !ticker) { err('티커를 입력해주세요 — 또는 아래 직접 입력에 최고 종가와 ATR20 을 넣으세요.'); return; }
+  if (!manual && !k0) { err('첫 매수일이 비었거나 날짜가 아닙니다 — 첫 매수일 칸을 눌러 날짜를 골라주세요.'); return; }
+  let bars = [], src = '', failMsg = '';
   if (ticker && k0) {
     $('uBtn').disabled = true; $('uBtn').textContent = '⏳ 일봉 불러오는 중...';
-    try { bars = await usBars(ticker); } catch (e) { err('일봉을 불러오지 못했습니다. 아래 직접 입력 값으로 계산합니다.'); }
+    try { ({ bars, src } = await usBars(ticker, k0)); }
+    catch (e) {
+      failMsg = `시세를 불러오지 못했습니다(${e.message}). 잠시 뒤 다시 누르거나 아래 직접 입력을 쓰세요.`;
+      err(failMsg); $('uManual').open = true;
+    }
     $('uBtn').disabled = false; $('uBtn').textContent = '📊 손절선 계산';
   }
   const R = US_RULE;
@@ -1182,7 +1301,8 @@ async function usCalculate() {
   const P = num('uP') ?? (t ? t.P : null), atr = num('uAtr') ?? (t ? t.atr : null);
   const mode = $('uTight').value;
   const tight = mode === 'on' ? true : mode === 'off' ? false : !!(t && t.tight);
-  if (!P || !atr) { err('최고 종가와 ATR20 이 필요합니다 — 티커·첫 매수일을 넣거나 직접 입력해주세요.'); return; }
+  const unknown = mode === 'auto' && (!t || t.B === null);           // 조임을 판정할 자료가 없다
+  if (!P || !atr) { if (!failMsg) err('최고 종가와 ATR20 이 필요합니다 — 티커·첫 매수일을 넣거나 직접 입력해주세요.'); return; }
   const legStart = re ? reDate : k0;
   const closes = legStart ? bars.filter(b => b.date >= legStart).map(b => b.close) : [];
   if (!re) closes.push(...(num('uP') ? [num('uP')] : []));
@@ -1190,25 +1310,31 @@ async function usCalculate() {
   const intra = usIntraday(leg, !!re, closes, R);
   const m = tight ? R.M_TIGHT : R.M_WIDE;
   const line = P - m * atr;
+  const stored = src === 'store' && !num('uCur');                    // 현재가 자리에 저장소의 마지막 종가를 쓴 경우
+  const curName = stored ? '종가' : '현재가';
   const $f = v => '$' + v.toFixed(2);
-  const pct = v => cur ? ` (현재가 ${((v / cur - 1) * 100).toFixed(1)}%)` : '';
+  const pct = v => cur ? ` (${curName} ${((v / cur - 1) * 100).toFixed(1)}%)` : '';
   $('uSym').textContent = ticker || '직접 입력';
-  $('uMeta').textContent = cur ? '현재가 ' + $f(cur) : '';
+  $('uMeta').textContent = cur ? (stored ? `${bars[bars.length - 1].date} 종가 ${$f(cur)} · 공개 일봉` : '현재가 ' + $f(cur)) : '';
   $('uIntra').textContent = $f(intra.stop) + pct(intra.stop);
   $('uIntraNote').textContent = intra.proven ? '본전' : (re ? '되산 값 −6%' : '산 값 −8%');
   $('uLine').textContent = $f(line) + pct(line);
   $('uLineNote').textContent = '최고 종가 − ' + m + '×ATR20';
   $('uOP').textContent = $f(P);
   $('uOAtr').textContent = $f(atr);
-  $('uOTight').textContent = (tight ? '켜짐' : '꺼짐') + (t && t.B && t.S ? ` (최근 ÷ 기준 = ${(t.S / t.B).toFixed(2)}배)` : '');
+  $('uOTight').textContent = unknown ? '판정 불가, 직접 선택'
+    : (tight ? '켜짐' : '꺼짐') + (t && t.B && t.S ? ` (최근 ÷ 기준 = ${(t.S / t.B).toFixed(2)}배)` : '');
   const first = intra.stop >= line ? ['장중 손절선', intra.stop, '장중에 닿으면 바로 팝니다'] : ['마감 청산선', line, '마감 무렵에 아래면 팝니다'];
   $('uFirst').innerHTML = `먼저 걸리는 선: <b>${first[0]} ${$f(first[1])}</b> — ${first[2]}.`
-    + (cur && cur < first[1] ? '<br>⚠️ 현재가가 이미 이 선 아래입니다.' : '');
+    + (cur && cur < first[1] ? `<br>⚠️ ${curName}가 이미 이 선 아래입니다.` : '');
   const w = [];
-  if (t && t.B === null && mode === 'auto') w.push('첫 매수 전 250일치 일봉이 없어 조임 없이 계산했습니다.');
+  if (t && t.B === null && mode === 'auto') w.push('첫 매수 전 250일치 일봉이 없어 조임은 판정하지 못했고 청산선만 계산했습니다(8×ATR20). 직접 입력의 「변동성 조임」에서 골라주세요.');
   if (t && !t.covered && !num('uP')) w.push('일봉이 첫 매수일까지 닿지 않습니다 — 최고 종가를 직접 입력해주세요.');
   if (re && !reDate) w.push('되산 날이 없어 본전 승격 여부를 판정하지 못했습니다(−6%로 표시).');
   if (!bars.length && mode === 'auto') w.push('일봉 없이 계산해 조임은 꺼짐으로 두었습니다.');
+  const gap = src === 'store' && t ? usMissing(bars, k0) : [];
+  if (gap.length) w.push(`공개 일봉에 ${gap.slice(0, 3).join(', ')}${gap.length > 3 ? ' 등' : ''} 하루치가 빠져 있어 ATR20·마감 청산선이 조금 다를 수 있습니다.`);
+  if (stored && usMarketOpen(new Date())) w.push('지금은 장중입니다 — 값은 직전 종가 기준입니다. 지금 가격은 직접 입력의 「현재가」에 넣으세요.');
   $('uWarn').textContent = w.join(' ');
   $('uResult').style.display = 'block';
 }
