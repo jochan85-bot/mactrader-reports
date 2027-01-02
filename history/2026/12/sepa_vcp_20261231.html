@@ -8826,7 +8826,7 @@ AI 업무자동화 수요의 고객 지출 확대 지속 여부
   /* LEADSCOPE-JS-START [BO-CALCFIX-LEADFILTER-20270102] 범위 줄·열 때 기본 선택·앵커 진입. 표시 필터만. */
   var scopeBtns=Array.prototype.slice.call(document.querySelectorAll('#scopeRow [data-scope]'));
   var leadOnly=false;
-  function leadOk(c){return !leadOnly||c.getAttribute('data-lead')==='true';}
+  function leadOk(c){return !leadOnly||c.getAttribute('data-lead')==='true'||c.getAttribute('data-verdict')==='target';}
   function setScope(lead){
     leadOnly=lead;
     scopeBtns.forEach(function(x){x.classList.toggle('active',(x.getAttribute('data-scope')==='lead')===lead);});

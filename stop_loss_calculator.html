@@ -496,7 +496,7 @@
   </div>
 
   <div style="text-align:center;font-size:0.72rem;color:#3a3f55;padding-top:4px;">
-    📡 Yahoo Finance · 일봉 종가·저가 기준 · LLM 없음 · 토큰 0원
+    📡 공개 일봉(없으면 Yahoo Finance) · 일봉 종가·저가 기준 · LLM 없음 · 토큰 0원
   </div>
   </div><!-- /paneKR -->
 
@@ -687,6 +687,10 @@ async function fetchCloses(yfTicker) {
     }
   }
   if (!result) throw new Error('ALL_PROXIES_FAILED');
+  return yahooSeries(result);
+}
+
+function yahooSeries(result) {
   const gmtoffset = Number(result.meta?.gmtoffset ?? 0);
   const q = result.indicators?.quote?.[0] ?? {};
   const raw = q.close ?? [];
@@ -703,6 +707,146 @@ async function fetchCloses(yfTicker) {
   if (!closes.length) throw new Error('종가 데이터 없음');
   return { closes, lows, timestamps: tsClean, gmtoffset,
            currentPrice: closes[closes.length - 1] };
+}
+
+// ── 국장 일봉: ① 공개 차트 저장소(같은 사이트) ② 중계 서버에 동시에 요청 [BO-CHARTBARS-KRCALC-20270102] ──
+//   계산 산식(simulate)·입력 칸은 그대로다. 국장 6자리 코드만 이 길로 온다(그 밖의 티커는 fetchCloses 그대로).
+const KR_WAIT_MS = 15000;          // 전체 대기 상한
+const KR_ALT_GRACE_MS = 3000;      // .KQ 가 먼저 성공했을 때 .KS 답을 더 기다리는 시간
+// 국장 휴장일(2026~2028) — 저장소 일봉이 최신인지·빠진 날이 있는지 볼 때만 쓴다(2028 뒤의 휴장일은 "낡음"으로 보고 중계 서버로 간다).
+const KR_HOLIDAYS = ['2026-01-01','2026-02-16','2026-02-17','2026-02-18','2026-03-02','2026-05-01','2026-05-05','2026-05-25','2026-06-03','2026-07-17','2026-08-17','2026-09-24','2026-09-25','2026-10-05','2026-10-09','2026-12-25','2026-12-31',
+                     '2027-01-01','2027-02-05','2027-02-08','2027-02-09','2027-03-01','2027-05-05','2027-05-13','2027-06-07','2027-08-16','2027-09-14','2027-09-15','2027-09-16','2027-10-04','2027-10-11','2027-12-31',
+                     '2028-01-26','2028-01-27','2028-01-28','2028-03-01','2028-05-01','2028-05-02','2028-05-05','2028-06-06','2028-08-15','2028-10-02','2028-10-03','2028-10-04','2028-10-09','2028-12-25','2028-12-29'];
+function krClock(now) {
+  const p = {};
+  new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(now).forEach(x => { p[x.type] = x.value; });
+  return { date: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
+}
+function krIsSession(date) {
+  const dow = new Date(date + 'T12:00:00Z').getUTCDay();
+  return dow !== 0 && dow !== 6 && !KR_HOLIDAYS.includes(date);
+}
+// 저장소에 이미 들어 있어야 하는 마지막 거래일(서울 18시 전이면 오늘은 아직 없을 수 있다).
+function krLastSession(now) {
+  const c = krClock(now);
+  if (krIsSession(c.date) && c.min >= 18 * 60) return c.date;
+  const d = new Date(c.date + 'T12:00:00Z');
+  do { d.setUTCDate(d.getUTCDate() - 1); } while (!krIsSession(d.toISOString().slice(0, 10)));
+  return d.toISOString().slice(0, 10);
+}
+function krMarketOpen(now) {
+  const c = krClock(now);
+  return krIsSession(c.date) && c.min >= 9 * 60 && c.min < 15 * 60 + 30;
+}
+function krMissing(dates, from) {
+  const out = [], start = Math.max(1, Math.min(dates.findIndex(x => x >= from), dates.length - 20));
+  for (let i = start; i < dates.length; i++) {
+    const d = new Date(dates[i - 1] + 'T12:00:00Z');
+    for (let k = 0; k < 15; k++) {
+      d.setUTCDate(d.getUTCDate() + 1);
+      const s = d.toISOString().slice(0, 10);
+      if (s >= dates[i]) break;
+      if (s >= '2026-01-01' && krIsSession(s)) out.push(s);
+    }
+  }
+  return out;
+}
+async function krStore(ticker) {
+  try {
+    const [d, sus] = await Promise.all([
+      usGetJson(US_STORE + 'KR/' + ticker + '.json', 8000),
+      usGetJson(US_STORE + '_suspect.json', 8000).catch(() => null),
+    ]);
+    if (sus && sus.KR && Object.prototype.hasOwnProperty.call(sus.KR, ticker)) return { why: '이 종목은 가격 불연속 점검 중' };
+    const dates = [], closes = [], lows = [], timestamps = [];
+    (d.t || []).forEach((n, i) => {
+      const s = String(n), c = d.c[i], l = d.l[i];
+      if (c == null) return;
+      const date = s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8);
+      dates.push(date); closes.push(Number(c)); lows.push(l != null ? Number(l) : Number(c));
+      timestamps.push(Date.parse(date + 'T00:00:00+09:00') / 1000);
+    });
+    if (!dates.length) return { why: '자료 없음' };
+    return { dates, first: dates[0], last: dates[dates.length - 1],
+             series: { closes, lows, timestamps, gmtoffset: 32400, currentPrice: closes[closes.length - 1] } };
+  } catch (e) {
+    return { why: e.status === 404 ? '이 종목 없음' : '접속 실패' };
+  }
+}
+// 후보 하나를 모든 중계 서버에 동시에. {result} = 성공, {notFound} = 야후가 「그런 종목 없음」, {failed} = 접속 실패.
+async function krProbe(sym, p1, p2, signal, fails) {
+  const yUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${sym}?period1=${p1}&period2=${p2}&interval=1d`;
+  try {
+    return await Promise.any(PROXIES.concat(US_EXTRA_PROXIES).map(async proxy => {
+      try {
+        const res = await fetch(proxy.build(yUrl), { signal });
+        let js = null;
+        try { js = await res.json(); } catch (e) { if (res.ok) throw new Error('응답 해석 실패'); }
+        if (js && typeof js.contents === 'string') { try { js = JSON.parse(js.contents); } catch (e) {} }
+        if (js?.chart?.error?.code === 'Not Found') return { notFound: true };
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const r = parseYahoo(js);
+        if (!r) throw new Error('자료 없음');
+        if (!r.timestamp) return { notFound: true };
+        return { result: r };
+      } catch (e) {
+        const why = signal.aborted ? '15초 초과' : (e.name === 'TypeError' ? '접속 거부' : String(e.message).slice(0, 20));
+        fails.push(`${sym.slice(-2)} ${proxy.name} ${why}`);
+        throw e;
+      }
+    }));
+  } catch (e) {
+    return { failed: true };
+  }
+}
+// .KS → .KQ 순서. 두 후보를 같이 보내되 .KS 답이 있으면 그것을 쓴다.
+async function krRelay(ticker, entryDate) {
+  const day = 86400, today = Math.floor(Date.now() / 1000 / day) * day;
+  let p1 = today - 3 * 366 * day;                                   // 기본 3년
+  const need = Date.parse(entryDate + 'T00:00:00Z') / 1000 - 400 * day;
+  if (need < p1) p1 = need;
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), KR_WAIT_MS);
+  const fails = [];
+  try {
+    const ks = krProbe(ticker + '.KS', p1, today + day, ctrl.signal, fails);
+    const kq = krProbe(ticker + '.KQ', p1, today + day, ctrl.signal, fails);
+    let pick = await Promise.race([
+      ks.then(r => ({ sym: ticker + '.KS', r })),
+      kq.then(r => r.result ? new Promise(ok => setTimeout(() => ok({ sym: ticker + '.KQ', r }), KR_ALT_GRACE_MS)) : new Promise(() => {})),
+    ]);
+    if (!pick.r.result && pick.sym.endsWith('.KS')) {
+      const first = pick.r, r = await kq;
+      if (!r.result) {
+        const e = new Error(fails.filter(x => x.startsWith('KS')).map(x => x.slice(3)).join(', ') || fails.map(x => x.slice(3)).join(', '));
+        e.notFound = !!(first.notFound && r.notFound);
+        throw e;
+      }
+      pick = { sym: ticker + '.KQ', r };
+    }
+    return { usedTicker: pick.sym, series: yahooSeries(pick.r.result) };
+  } finally { clearTimeout(to); ctrl.abort(); }                     // 늦은 요청은 취소
+}
+async function krBars(ticker, entryDate) {
+  const st = await krStore(ticker);
+  const now = new Date();
+  const fresh = !!st.series && st.last >= krLastSession(now);
+  if (fresh && st.first <= entryDate && entryDate <= st.last) {
+    const gap = krMissing(st.dates, entryDate);
+    const note = `${st.last} 종가 · 공개 일봉`
+      + (krMarketOpen(now) ? ' · 장중 — 직전 종가 기준' : '')
+      + (gap.length ? ` · ${gap.slice(0, 2).join(', ')} 등 ${gap.length}일 빠짐` : '');
+    return { usedTicker: ticker, series: st.series, srcNote: note };
+  }
+  try {
+    return { ...(await krRelay(ticker, entryDate)), srcNote: '' };
+  } catch (e) {
+    if (e.notFound) throw e;
+    const why = !st.series ? `공개 일봉 ${st.why}` : !fresh ? `공개 일봉은 ${st.last} 까지라 쓰지 않음`
+      : `공개 일봉(${st.first}~${st.last})이 구매일을 덮지 않음`;
+    throw new Error(`${why} · 중계 서버 실패: ${e.message}`);
+  }
 }
 
 // ── 날짜 파싱 ──────────────────────────────────────
@@ -781,13 +925,13 @@ let lastCache = null;
 
 function rerenderFromCache() {
   if (!lastCache) return;
-  const { closes, lows, timestamps, gmtoffset, currentPrice, isKr, ticker, usedTicker, entryPrice, entryDate } = lastCache;
+  const { closes, lows, timestamps, gmtoffset, currentPrice, isKr, ticker, usedTicker, entryPrice, entryDate, srcNote } = lastCache;
   const isp = getIsp(), n = getMaN();
   const sim = simulate(entryPrice, closes, lows, timestamps, entryDate, isp, n, gmtoffset);
   if (!sim.history.length) return;
   const today = new Date(), entry = new Date(entryDate);
   const daysHeld = Math.max(0, Math.round((today - entry) / 86400e3));
-  render({ ticker, usedTicker, isKr, daysHeld, currentPrice, entryPrice, isp, n, sim });
+  render({ ticker, usedTicker, isKr, daysHeld, currentPrice, entryPrice, isp, n, sim, srcNote });
 }
 
 // ── Chart 인스턴스 ──────────────────────────────────
@@ -796,6 +940,7 @@ function destroyChart(ref) { if (ref) { try { ref.destroy(); } catch(e){} } }
 
 // ── 메인 계산 ──────────────────────────────────────
 async function calculate() {
+  if (document.getElementById('calcBtn').disabled) return;
   hideErr();
   const ticker       = document.getElementById('ticker').value.trim().toUpperCase();
   const entryDateRaw = document.getElementById('entryDate').value;
@@ -811,28 +956,40 @@ async function calculate() {
   document.getElementById('result').style.display = 'none';
 
   const isKr = /^\d{6}$/.test(ticker);
-  const candidates = isKr ? [ticker + '.KS', ticker + '.KQ'] : [ticker];
-  let fetchResult = null, usedTicker = null, allProxyFail = false;
-  lastProxyLog = [];
-  for (const t of candidates) {
-    try { fetchResult = await fetchCloses(t); usedTicker = t; break; }
-    catch(e) { if (String(e.message) === 'ALL_PROXIES_FAILED') allProxyFail = true; }
-  }
-  if (!fetchResult) {
-    // [PROXYCHAIN-20260828] "티커 확인" 만 뜨고 끝나던 구 메시지 폐기 —
-    //   프록시 전멸인지 티커 오류인지 화면에서 바로 구분되게 한다.
-    if (allProxyFail) {
-      showErr('시세 서버 접속 실패 — 프록시 전 경로가 막혔습니다.<br>'
-            + '<span style="font-size:0.75rem;color:#c58a8a;">' + lastProxyLog.join(' · ') + '</span>');
-    } else {
-      showErr('데이터 없음 — 티커를 확인해주세요 (KR은 6자리 숫자, US는 심볼)');
+  let fetchResult = null, usedTicker = null, srcNote = '';
+  if (isKr) {
+    try { ({ series: fetchResult, usedTicker, srcNote } = await krBars(ticker, entryDate)); }
+    catch (e) {
+      lastCache = null;
+      showErr(e.notFound ? '데이터 없음 — 티커를 확인해주세요 (KR은 6자리 숫자, US는 심볼)'
+        : `시세를 불러오지 못했습니다(${e.message}). 잠시 뒤 다시 눌러 주세요.`);
+      setLoading(false);
+      return;
     }
-    setLoading(false);
-    return;
+  } else {
+    const candidates = [ticker];
+    let allProxyFail = false;
+    lastProxyLog = [];
+    for (const t of candidates) {
+      try { fetchResult = await fetchCloses(t); usedTicker = t; break; }
+      catch(e) { if (String(e.message) === 'ALL_PROXIES_FAILED') allProxyFail = true; }
+    }
+    if (!fetchResult) {
+      // [PROXYCHAIN-20260828] "티커 확인" 만 뜨고 끝나던 구 메시지 폐기 —
+      //   프록시 전멸인지 티커 오류인지 화면에서 바로 구분되게 한다.
+      if (allProxyFail) {
+        showErr('시세 서버 접속 실패 — 프록시 전 경로가 막혔습니다.<br>'
+              + '<span style="font-size:0.75rem;color:#c58a8a;">' + lastProxyLog.join(' · ') + '</span>');
+      } else {
+        showErr('데이터 없음 — 티커를 확인해주세요 (KR은 6자리 숫자, US는 심볼)');
+      }
+      setLoading(false);
+      return;
+    }
   }
 
   const { closes, lows, timestamps, gmtoffset, currentPrice } = fetchResult;
-  lastCache = { closes, lows, timestamps, gmtoffset, currentPrice, isKr, ticker, usedTicker, entryPrice, entryDate };
+  lastCache = { closes, lows, timestamps, gmtoffset, currentPrice, isKr, ticker, usedTicker, entryPrice, entryDate, srcNote };
 
   const sim = simulate(entryPrice, closes, lows, timestamps, entryDate, isp, n, gmtoffset);
   if (!sim.history.length) {
@@ -843,7 +1000,7 @@ async function calculate() {
 
   const today = new Date(), entry = new Date(entryDate);
   const daysHeld = Math.max(0, Math.round((today - entry) / 86400e3));
-  render({ ticker, usedTicker, isKr, daysHeld, currentPrice, entryPrice, isp, n, sim });
+  render({ ticker, usedTicker, isKr, daysHeld, currentPrice, entryPrice, isp, n, sim, srcNote });
   setLoading(false);
 }
 
@@ -862,7 +1019,7 @@ function render(d) {
     `보유 ${d.daysHeld}일 · 시뮬 ${history.length}거래일` +
     (exits.length ? ` · 🚪 청산 신호 ${exits.length}회` : ' · 청산 신호 없음');
   const yfEl = document.getElementById('rYfLabel');
-  yfEl.textContent = (d.usedTicker !== d.ticker) ? `(${d.usedTicker})` : '';
+  yfEl.textContent = [(d.usedTicker !== d.ticker) ? `(${d.usedTicker})` : '', d.srcNote || ''].filter(Boolean).join(' ');
 
   const banner = document.getElementById('profitBanner');
   banner.className = 'profit-banner ' + (profit > 1 ? 'positive' : profit < -0.5 ? 'negative' : 'neutral');
