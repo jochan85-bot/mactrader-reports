@@ -281,6 +281,11 @@
       <div class="brow"><span class="blabel">변동성 조임</span><span class="bval" id="uOTight"></span></div>
       <div class="uwarn" id="uWarn"></div>
     </div>
+    <div class="card chart-card" id="uChartCard" style="display:none">
+      <div class="chart-title">📈 첫 매수 뒤 주가와 손절선</div>
+      <div class="chart-wrap" style="height:300px"><canvas id="uChart"></canvas></div>
+      <div id="uChartNote" style="font-size:0.72rem;color:var(--muted);margin-top:8px;line-height:1.5;"></div>
+    </div>
     <div class="explain-compact">
       <div class="explain-title">미장 청산 규칙</div>
       <div class="phase-row"><div class="phase-num">1</div><div class="phase-content"><div class="pname">장중 손절선</div>
@@ -1433,7 +1438,7 @@ async function usCalculate() {
   const num = id => { const v = parseFloat($(id).value); return v > 0 ? v : null; };
   const err = m => { $('uErr').textContent = m; };
   if ($('uBtn').disabled) return;
-  err(''); $('uResult').style.display = 'none';
+  err(''); $('uResult').style.display = 'none'; $('uChartCard').style.display = 'none';
   const ticker = $('uTicker').value.trim().toUpperCase();
   const k0 = parseDate($('uDate').value || ''), E0 = num('uE0'), re = num('uRe');
   const reDate = re ? parseDate($('uReDate').value || '') : null;
@@ -1494,8 +1499,87 @@ async function usCalculate() {
   if (stored && usMarketOpen(new Date())) w.push('지금은 장중입니다 — 값은 직전 종가 기준입니다. 지금 가격은 직접 입력의 「현재가」에 넣으세요.');
   $('uWarn').textContent = w.join(' ');
   $('uResult').style.display = 'block';
+  usDrawChart(bars, k0, E0, R, re, reDate);
 }
 
+
+// ── 미장 손절선 그래프 [예시] — 날마다 usTrail·usIntraday 를 그대로 다시 불러 그린다(산식은 US-CALC 구간과 동일) ──
+let uChartRef = null;
+function usHistory(bars, k0, E0, R, re, reDate) {
+  const i0 = bars.findIndex(b => b.date >= k0);
+  if (i0 < 0) return [];
+  const legStart = re ? reDate : k0, leg = re || E0, out = [];
+  let below = false, hit = false;
+  for (let j = Math.max(0, i0 - 10); j < bars.length; j++) {
+    const b = bars[j], h = { date: b.date, close: b.close, line: null, stop: null, tight: false, sig: null };
+    if (j >= i0) {
+      const t = usTrail(bars.slice(0, j + 1), k0, E0, b.close, R);
+      if (t.atr !== null) { h.tight = t.tight; h.line = t.P - (t.tight ? R.M_TIGHT : R.M_WIDE) * t.atr; }
+      if (legStart && b.date >= legStart) {
+        const cl = bars.filter(x => x.date >= legStart && x.date <= b.date).map(x => x.close);
+        h.stop = usIntraday(leg, !!re, cl, R).stop;                // 그날 종가까지 반영한 선(표의 값과 같은 기준)
+        h.live = usIntraday(leg, !!re, cl.slice(0, -1), R).stop;   // 그날 장중에 실제로 걸려 있던 선(전날 종가까지로 승격 판정)
+      }
+      const nowBelow = h.line !== null && b.close < h.line, nowHit = h.live != null && b.low <= h.live;
+      if (nowHit && !hit) h.sig = '장중 손절선에 닿음';
+      else if (nowBelow && !below) h.sig = '종가가 마감 청산선 아래';
+      below = nowBelow; hit = nowHit;
+    }
+    out.push(h);
+  }
+  return out;
+}
+const uTightBand = {
+  id: 'uTightBand',
+  beforeDatasetsDraw(chart, _a, o) {
+    const { ctx, chartArea: a, scales: { x } } = chart, hs = o.history || [];
+    if (!hs.length) return;
+    const half = hs.length > 1 ? (x.getPixelForValue(1) - x.getPixelForValue(0)) / 2 : 4;
+    ctx.save(); ctx.fillStyle = 'rgba(241,196,15,0.13)';
+    hs.forEach((h, i) => { if (h.tight) { const p = x.getPixelForValue(i); ctx.fillRect(Math.max(a.left, p - half), a.top, Math.min(a.right, p + half) - Math.max(a.left, p - half), a.bottom - a.top); } });
+    ctx.restore();
+  }
+};
+function usDrawChart(bars, k0, E0, R, re, reDate) {
+  const card = document.getElementById('uChartCard');
+  if (uChartRef) { try { uChartRef.destroy(); } catch (e) {} uChartRef = null; }
+  const hs = (bars.length && k0) ? usHistory(bars, k0, E0, R, re, reDate) : [];
+  if (hs.length < 2 || typeof Chart === 'undefined') { card.style.display = 'none'; return; }
+  const f = v => '$' + v.toFixed(2);
+  card.style.display = 'block';
+  // 변동이 아주 큰 종목은 청산선이 0 아래로 계산되기도 한다 — 세로축은 주가 범위에 맞추고 그 아래는 잘라 보여 준다.
+  const lo = Math.min(E0, ...hs.map(h => h.close), ...hs.filter(h => h.stop !== null).map(h => h.stop));
+  const yMin = hs.some(h => h.line !== null && h.line < lo * 0.7) ? Math.floor(lo * 0.7) : undefined;
+  uChartRef = new Chart(document.getElementById('uChart').getContext('2d'), {
+    type: 'line',
+    plugins: [uTightBand],
+    data: { labels: hs.map(h => h.date.slice(2)), datasets: [
+      { label: '종가', data: hs.map(h => h.close), borderColor: '#5b8ef0', backgroundColor: 'rgba(91,142,240,0.08)', fill: true, pointRadius: 0, tension: 0.15, borderWidth: 2, order: 2 },
+      { label: '마감 청산선', data: hs.map(h => h.line), borderColor: '#e74c3c', backgroundColor: 'transparent', pointRadius: 0, tension: 0, borderWidth: 2, order: 1 },
+      { label: '장중 손절선', data: hs.map(h => h.stop), borderColor: '#e8873c', borderDash: [6, 3], backgroundColor: 'transparent', pointRadius: 0, stepped: true, borderWidth: 1.5, order: 3 },
+      { label: '첫 매수가', data: hs.map(() => E0), borderColor: 'rgba(122,127,150,0.6)', borderDash: [3, 4], backgroundColor: 'transparent', pointRadius: 0, borderWidth: 1, order: 5 },
+      { label: '매도 신호', data: hs.map(h => h.sig ? h.close : null), borderColor: '#f1c40f', backgroundColor: '#f1c40f', showLine: false, pointStyle: 'triangle', pointRotation: 180, pointRadius: 8, pointHoverRadius: 11, order: 0 },
+    ] },
+    options: {
+      responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: {
+        uTightBand: { history: hs },
+        legend: { labels: { color: '#7a7f96', font: { size: 11 }, boxWidth: 14, sort: (x, y) => x.datasetIndex - y.datasetIndex } },
+        tooltip: { backgroundColor: '#1a1d27', borderColor: '#2a2d3a', borderWidth: 1, titleColor: '#e8eaf0', bodyColor: '#7a7f96',
+          callbacks: { label: c => (c.raw == null) ? null : ` ${c.dataset.label}: ${f(c.raw)}`,
+            afterBody: it => { const h = hs[it[0].dataIndex]; const o = []; if (h.line !== null) o.push(h.tight ? '조임 켜짐 (ATR 3배)' : '평소 (ATR 8배)'); if (h.sig) o.push('▼ ' + h.sig); return o; } } }
+      },
+      scales: { x: { ticks: { color: '#7a7f96', font: { size: 10 }, maxTicksLimit: 6, maxRotation: 0, autoSkipPadding: 10 }, grid: { color: '#1e2130' } },
+                y: { min: yMin, ticks: { color: '#7a7f96', font: { size: 10 }, callback: v => '$' + v }, grid: { color: '#1e2130' } } }
+    }
+  });
+  const nT = hs.filter(h => h.tight).length, sigs = hs.filter(h => h.sig);
+  document.getElementById('uChartNote').innerHTML =
+    '빨간 실선 = <b>마감 청산선</b>(최고 종가 − 8×ATR20, 조이면 3×) · 주황 점선 = <b>장중 손절선</b> · 회색 점선 = 첫 매수가 · '
+    + '<span style="background:rgba(241,196,15,0.25);padding:0 4px;border-radius:3px;">노란 띠</span> = 변동성 조임이 켜진 날(' + nT + '일).'
+    + (sigs.length ? '<br>노란 ▼ = 매도 신호가 뜬 날(' + sigs.map(h => h.date.slice(5)).join(', ') + '). 신호 뒤에도 선을 <b>끝까지 이어 그린 것</b>이고, 실제로는 첫 신호에서 팔립니다.' : '<br>첫 매수 뒤 매도 신호가 뜬 날은 없습니다.')
+    + '<br>그래프의 오늘 값은 위 표의 자동 계산 값과 같습니다(직접 입력한 값은 그래프에 반영되지 않습니다).';
+}
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   if (document.getElementById('paneKR').style.display === 'none') usCalculate(); else calculate();
