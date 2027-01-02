@@ -1523,11 +1523,17 @@ function usHistory(bars, k0, E0, R, re, reDate) {
       const nowBelow = h.line !== null && b.close < h.line, nowHit = h.live != null && b.low <= h.live;
       if (nowHit && !hit) h.sig = '장중 손절선에 닿음';
       else if (nowBelow && !below) h.sig = '종가가 마감 청산선 아래';
+      if (h.sig && out.length && out[out.length - 1].sig) h.sig = null;   // 바로 전날 ▼가 찍혔으면 이어진 신호로 보고 첫날 1개만 표시
       below = nowBelow; hit = nowHit;
     }
     out.push(h);
   }
   return out;
+}
+// 값이 하루치뿐이라 선이 안 그려지는 날(산 첫날·되산 첫날)은 점으로 표시
+function uLonePt(ctx) {
+  const d = ctx.dataset.data, i = ctx.dataIndex;
+  return (d[i] != null && d[i - 1] == null && d[i + 1] == null) ? 4 : 0;
 }
 const uTightBand = {
   id: 'uTightBand',
@@ -1555,8 +1561,8 @@ function usDrawChart(bars, k0, E0, R, re, reDate) {
     plugins: [uTightBand],
     data: { labels: hs.map(h => h.date.slice(2)), datasets: [
       { label: '종가', data: hs.map(h => h.close), borderColor: '#5b8ef0', backgroundColor: 'rgba(91,142,240,0.08)', fill: true, pointRadius: 0, tension: 0.15, borderWidth: 2, order: 2 },
-      { label: '마감 청산선', data: hs.map(h => h.line), borderColor: '#e74c3c', backgroundColor: 'transparent', pointRadius: 0, tension: 0, borderWidth: 2, order: 1 },
-      { label: '장중 손절선', data: hs.map(h => h.stop), borderColor: '#e8873c', borderDash: [6, 3], backgroundColor: 'transparent', pointRadius: 0, stepped: true, borderWidth: 1.5, order: 3 },
+      { label: '마감 청산선', data: hs.map(h => h.line), borderColor: '#e74c3c', backgroundColor: 'transparent', pointBackgroundColor: '#e74c3c', pointRadius: uLonePt, tension: 0, borderWidth: 2, order: 1 },
+      { label: '장중 손절선', data: hs.map(h => h.stop), borderColor: '#e8873c', borderDash: [6, 3], backgroundColor: 'transparent', pointBackgroundColor: '#e8873c', pointRadius: uLonePt, stepped: true, borderWidth: 1.5, order: 3 },
       { label: '첫 매수가', data: hs.map(() => E0), borderColor: 'rgba(122,127,150,0.6)', borderDash: [3, 4], backgroundColor: 'transparent', pointRadius: 0, borderWidth: 1, order: 5 },
       { label: '매도 신호', data: hs.map(h => h.sig ? h.close : null), borderColor: '#f1c40f', backgroundColor: '#f1c40f', showLine: false, pointStyle: 'triangle', pointRotation: 180, pointRadius: 8, pointHoverRadius: 11, order: 0 },
     ] },
